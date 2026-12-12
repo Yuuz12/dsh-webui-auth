@@ -1,10 +1,10 @@
 {
   "name": "dsh-webui-auth",
-  "version": "0.3.7",
+  "version": "0.4.0",
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "node test/host-bridge.test.mjs && node test/fallback-shape.test.mjs && node test/desktop-lock-client.test.mjs && node test/redirect-scheme.test.mjs && node test/desktop-marker-passthrough.test.mjs"
+    "test": "node --test test/session-peers.test.mjs test/provider.test.mjs test/navigation-gate.test.mjs test/auth-policy.test.mjs"
   },
   "exports": {
     ".": "./index.js",
@@ -16,7 +16,7 @@
   "files": [
     "index.js",
     "lib/client.js",
-    "lib/desktop-adapter.js",
+    "lib/session-peers.js",
     "cordis.patch.yml",
     "README.md",
     "README.en.md"
@@ -42,5 +42,5 @@
       ]
     }
   },
-  "description": "Persistent WebUI authentication plugin for DeepSeek Harness: configure an account/password in Settings, then accessing the WebUI requires login. Zero dependencies."
+  "description": "Persistent WebUI password authentication plugin for DeepSeek Harness (DSH >= 0.3.0-rc.1): coexists with core Token auth via connection.authentication. Zero dependencies."
 }
