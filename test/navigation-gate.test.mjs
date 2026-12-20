@@ -87,3 +87,99 @@ test('passes through ?token=, /dsh-webui-auth/*, /api, plugin session, core Toke
     assert.equal(res.status, null, `expected no redirect for case: ${c.name}`)
   }
 })
+
+test('explicit logout or expired password session forces password login regardless of native token', async () => {
+  for (const reason of ['logout', 'expired']) {
+    const gate = createNavigationGate({
+      isActive: () => true,
+      isDisabled: () => false,
+      isEnabled: () => true,
+      allowNativeToken: () => true,
+      hasValidPluginSession: () => false,
+      getReauthReason: () => reason,
+      getConnection: () => ({ admit: () => ({ peer: { signal: { aborted: false } } }) }),
+    })
+
+    // HTML navigation with native Token peer AND ?token= must redirect to login with reason (token stripped)
+    const resNav = makeRes()
+    let nextCalled = false
+    await gate(
+      { method: 'GET', url: '/chat/1?token=secret-launch&tab=2', headers: { accept: 'text/html' } },
+      resNav,
+      async () => { nextCalled = true },
+    )
+    assert.equal(nextCalled, false)
+    assert.equal(resNav.status, 302)
+    assert.equal(resNav.headers.location, `/dsh-webui-auth/login?reason=${reason}&next=%2Fchat%2F1%3Ftab%3D2`)
+
+    // Non-navigation /api/* request must return 401 reauth-required instead of falling back to native token
+    const resApi = makeRes()
+    await gate(
+      { method: 'GET', url: '/api/sessions', headers: { accept: 'application/json' } },
+      resApi,
+      async () => { nextCalled = true },
+    )
+    assert.equal(nextCalled, false)
+    assert.equal(resApi.status, 401)
+  }
+})
+
+test('disabling allowNativeToken blocks browser ?token=, native Token peers, and non-desktop /api while preserving 403 fence and Desktop shell boot', async () => {
+  const gate = createNavigationGate({
+    isActive: () => true,
+    isDisabled: () => false,
+    isEnabled: () => true,
+    allowNativeToken: () => false,
+    hasValidPluginSession: () => false,
+    getReauthReason: () => null,
+    isDesktopShell: (req) => String(req?.headers?.['user-agent'] || '').includes('dsh-desktop'),
+    isDirectLocal: (req) => req?.socket?.remoteAddress === '127.0.0.1',
+    getConnection: () => ({ admit: () => ({ peer: { signal: { aborted: false } } }) }),
+  })
+
+  // 1) Browser HTML ?token= rejected -> 302 login
+  const resTokenNav = makeRes()
+  let nextCalled = false
+  await gate({ method: 'GET', url: '/?token=abc', headers: { accept: 'text/html' } }, resTokenNav, async () => { nextCalled = true })
+  assert.equal(nextCalled, false)
+  assert.equal(resTokenNav.status, 302)
+  assert.equal(resTokenNav.headers.location, '/dsh-webui-auth/login')
+
+  // 2) Browser /api/* with native token rejected -> 401
+  const resApi = makeRes()
+  await gate({ method: 'GET', url: '/api/ping', headers: { accept: 'application/json', 'user-agent': 'Mozilla/5.0 Chrome/150' } }, resApi, async () => { nextCalled = true })
+  assert.equal(nextCalled, false)
+  assert.equal(resApi.status, 401)
+
+  // 3) Direct local Electron main boot fetch('/?token=...') passes through so Desktop does not crash on boot
+  const resBoot = makeRes()
+  await gate(
+    { method: 'GET', url: '/?token=launch', headers: { accept: '*/*', 'user-agent': 'node' }, socket: { remoteAddress: '127.0.0.1' } },
+    resBoot,
+    async () => { nextCalled = true },
+  )
+  assert.equal(nextCalled, true)
+
+  // 4) Direct local Desktop shell /api/* passes transport (guarded by Desktop UI Lock + /session-verify)
+  nextCalled = false
+  const resDesktopApi = makeRes()
+  await gate(
+    { method: 'GET', url: '/api/ping', headers: { accept: 'application/json', 'user-agent': '@deepseek-ai/dsh-desktop/0.3.0-rc.4' }, socket: { remoteAddress: '127.0.0.1' } },
+    resDesktopApi,
+    async () => { nextCalled = true },
+  )
+  assert.equal(nextCalled, true)
+
+  // 5) Core 403 untrusted-host fence is still preserved
+  const fenceGate = createNavigationGate({
+    isActive: () => true,
+    isDisabled: () => false,
+    isEnabled: () => true,
+    allowNativeToken: () => false,
+    hasValidPluginSession: () => false,
+    getConnection: () => ({ admit: () => ({ rejection: 403 }) }),
+  })
+  nextCalled = false
+  await fenceGate({ method: 'GET', url: '/', headers: { accept: 'text/html' } }, makeRes(), async () => { nextCalled = true })
+  assert.equal(nextCalled, true)
+})

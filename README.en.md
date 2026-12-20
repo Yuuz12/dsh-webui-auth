@@ -34,13 +34,14 @@ English · [中文](README.md)
   </tr>
   <tr>
     <td width="42%" valign="middle">
-      <h3>Settings &amp; Session Management</h3>
+      <h3>Settings, Sessions &amp; Secure Reverse Proxy Gateway</h3>
       <ul>
-        <li>Change credentials or disable password auth directly in <b>Settings → 身份认证</b></li>
+        <li>Change credentials, toggle <b>Allow DSH Native Token Login</b> (ON by default), or disable password auth in <b>Settings → 身份认证</b></li>
         <li>Configurable session lifetime: Browser session / 1h / 12h / 1d / 3d — takes effect immediately</li>
         <li>Sessions persist to disk across DSH restarts</li>
-        <li>Logging out or changing passwords immediately revokes sessions and closes active WebSockets</li>
-        <li>Built-in recent activity log with HMAC-pseudonymized client IPs</li>
+        <li>Explicit logout or expired password sessions (including DSH Desktop) always require password re-verification regardless of native tokens, and immediately close active WebSockets</li>
+        <li>Built-in <b>one-click Reverse Proxy Gateway</b>: fail-closed TCP peer IP allowlist + strict Host/Origin domain allowlist + 256-bit shared proxy secret + HTTPS enforcement, with copyable Nginx / Caddy / FRP / Cloudflare Tunnel snippets</li>
+        <li>Built-in recent activity &amp; gateway audit log with HMAC-pseudonymized client IPs</li>
       </ul>
     </td>
     <td width="58%" align="center" valign="middle">
@@ -73,6 +74,20 @@ npx @deepseek-ai/dsh plugin --profile web remove dsh-webui-auth
 3. **Forgot password**: delete `dsh-webui-auth.json` in the data directory and restart DSH (or wait up to 1 minute) to run setup again.
 4. **Full audit log**: run `node index.js audit --limit 50` from the plugin directory.
 
+## Reverse Proxy Gateway (One-Click Secure Ingress Port)
+
+Inside **Settings → 身份认证**, a built-in **Reverse Proxy Gateway** lets you expose DSH behind Nginx / Caddy / FRP / Cloudflare Tunnel with one click — no DSH restart or `--trusted-host` flag needed:
+
+- **Zero-trust 4-layer defense by default**:
+  1. **Fail-closed TCP Peer IP / CIDR Allowlist**: only loopback (`127.0.0.1`/`::1`) and explicitly configured reverse-proxy IPs/CIDRs may connect (broad wildcards like `0.0.0.0/0` are rejected); non-allowlisted peers are silently destroyed at TCP accept. When no remote proxy IP is configured, the gateway binds strictly to `127.0.0.1`.
+  2. **Strict `Host` / `Origin` / `Sec-Fetch-Site` Allowlist**: exact reverse-proxy domains/hosts only (no `*` wildcards), blocking DNS rebinding, CSRF, Cross-Site WebSocket Hijacking (CSWSH), and direct-IP bypass.
+  3. **256-bit Shared Proxy Secret (`X-DSH-Proxy-Secret`, ON by default)**: constant-time verification, stripped before forwarding upstream, preventing same-LAN/same-host bypass; includes one-click secret rotation and ready-to-copy Nginx / Caddy / FRP / Cloudflare Tunnel snippets.
+  4. **HTTPS Enforcement (ON by default)**: verifies `X-Forwarded-Proto: https`, automatically hardens upstream `Set-Cookie` headers with `; Secure`, and extracts the rightmost untrusted IP from `X-Forwarded-For` to prevent rate-limit spoofing.
+- **Least-privilege control boundary & kill switch**:
+  - Requires password authentication to be enabled first; auto-stops immediately if password authentication is disabled.
+  - Defaults to OFF after DSH restarts (with an opt-in "auto-restore on startup" checkbox).
+  - Starting the port, editing allowlists, and viewing/rotating the secret are **strictly local-only (`127.0.0.1`)**; stopping the port works from any authenticated session as an **instant kill switch** that tears down all active HTTP and WebSocket sockets.
+
 ## FAQ
 
 <details>
@@ -86,7 +101,7 @@ npx @deepseek-ai/dsh plugin --profile web remove dsh-webui-auth
 <details>
 <summary><b>Getting <code>403 forbidden</code> behind a reverse proxy or on LAN?</b></summary>
 
-DSH 0.3.0+ enforces Host/Origin trust in core — pass `--trusted-host <host[:port]>` when starting DSH.
+DSH 0.3.0+ enforces Host/Origin trust in core. You can either use the built-in **Reverse Proxy Gateway** under **Settings → 身份认证** (no DSH restart required), or pass `--trusted-host <host[:port]>` when starting DSH.
 
 </details>
 

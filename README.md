@@ -34,13 +34,14 @@
   </tr>
   <tr>
     <td width="42%" valign="middle">
-      <h3>设置页 &amp; 会话管理</h3>
+      <h3>设置页、会话管理 &amp; 安全反代网关</h3>
       <ul>
-        <li>在「设置 → 身份认证」直接修改账号密码或禁用密码认证</li>
+        <li>在「设置 → 身份认证」直接修改账号密码、开关「启用 DSH 原生令牌登录」（默认开启）或禁用密码认证</li>
         <li>可选会话有效期：关闭浏览器失效 / 1 小时 / 12 小时 / 1 天 / 3 天，修改立即生效</li>
         <li>会话持久化到磁盘，重启 DSH 不掉线</li>
-        <li>退出登录或改密立即清除登录态并断开 WebSocket</li>
-        <li>内置最近登录记录，客户端 IP 自动 HMAC 假名化不落明文</li>
+        <li>退出登录或密码会话过期后（含桌面端）强制重新验证账号密码，不再被原生令牌静默放行；同时立即清除登录态并断开 WebSocket</li>
+        <li>内置<b>一键启停反代接入网关</b>：TCP 来源 IP 白名单静默拦截 + Host/Origin 域名白名单 + 256-bit 共享密钥头 + HTTPS 校验，支持 Nginx / Caddy / FRP / Cloudflare Tunnel 一键复制配置</li>
+        <li>内置最近登录与反代安全审计记录，客户端 IP 自动 HMAC 假名化不落明文</li>
       </ul>
     </td>
     <td width="58%" align="center" valign="middle">
@@ -73,6 +74,20 @@ npx @deepseek-ai/dsh plugin --profile web remove dsh-webui-auth
 3. **忘记密码**：删除数据目录中的 `dsh-webui-auth.json`，重启 DSH（或等待约 1 分钟自动生效）即可重新初始化。
 4. **查看完整审计日志**：在插件目录运行 `node index.js audit --limit 50`。
 
+## 反代接入网关（一键安全对外端口）
+
+在「设置 → 身份认证」下方提供内置 **反代接入网关**，无需重启 DSH 添加 `--trusted-host` 即可安全对接 Nginx / Caddy / FRP / Cloudflare Tunnel 等反向代理：
+
+- **默认零信任四层防护**：
+  1. **TCP 来源 IP / CIDR 白名单（Fail-Closed）**：仅放行本机（`127.0.0.1`/`::1`）与显式配置的反代来源 IP/CIDR（拒绝 `0.0.0.0/0` 等通配网段），非白名单在 TCP 连接建立瞬间静默断连；未填写外部反代 IP 时自动仅监听 `127.0.0.1`。
+  2. **Host / Origin / Sec-Fetch-Site 严格域名白名单**：仅放行精确配置的反代域名（不支持 `*` 通配符），阻断 DNS Rebinding、CSRF、跨站 WebSocket 劫持与直连 IP 绕过。
+  3. **256-bit 反代共享密钥头（`X-DSH-Proxy-Secret`，默认开启）**：常量时间比对并在转发前剥离，防止同网段/同宿主机绕过反代直连；界面提供密钥轮换与 Nginx / Caddy / FRP / Cloudflare 配置一键复制。
+  4. **HTTPS 来源校验（默认开启）**：校验 `X-Forwarded-Proto: https` 并自动为 `Set-Cookie` 补齐 `; Secure`，同时按最右不可信 IP 清洗 `X-Forwarded-For` 防限流绕过。
+- **最小权限与急停边界**：
+  - 必须先启用账号密码认证才可开启端口；禁用密码认证时自动关闭。
+  - DSH 重启后默认关闭（可在设置中按需勾选「重启后自动恢复开启」）。
+  - 开启端口、修改白名单与查看/轮换密钥**仅限本机（`127.0.0.1`）操作**；关闭端口允许任意已登录会话**一键急停**并立即销毁全部活跃 HTTP / WebSocket 连接。
+
 ## 常见问题
 
 <details>
@@ -86,7 +101,7 @@ npx @deepseek-ai/dsh plugin --profile web remove dsh-webui-auth
 <details>
 <summary><b>反向代理 / 局域网访问返回 <code>403 forbidden</code>？</b></summary>
 
-这是 DSH 0.3.0+ 内核自带的来源保护，启动 DSH 时加上 `--trusted-host <域名或IP:端口>` 即可。
+这是 DSH 0.3.0+ 内核自带的来源保护。推荐直接在「设置 → 身份认证 → 反代接入网关」中填写允许的反代域名并一键开启安全反代端口（无需重启 DSH），或在启动 DSH 时手动加上 `--trusted-host <域名或IP:端口>`。
 
 </details>
 

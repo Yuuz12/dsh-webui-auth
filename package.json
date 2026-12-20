@@ -1,10 +1,10 @@
 {
   "name": "dsh-webui-auth",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/session-peers.test.mjs test/provider.test.mjs test/navigation-gate.test.mjs test/auth-policy.test.mjs"
+    "test": "node --test test/session-peers.test.mjs test/provider.test.mjs test/navigation-gate.test.mjs test/auth-policy.test.mjs test/reverse-proxy.test.mjs"
   },
   "exports": {
     ".": "./index.js",
@@ -17,7 +17,9 @@
     "index.js",
     "lib/client.js",
     "lib/session-peers.js",
+    "lib/reverse-proxy.js",
     "cordis.patch.yml",
+    "CHANGELOG.md",
     "README.md",
     "README.en.md"
   ],
