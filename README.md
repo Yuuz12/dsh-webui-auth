@@ -2,11 +2,11 @@
 
 # dsh-webui-auth
 
-**为 DeepSeek Harness（DSH）WebUI 添加账号密码登录保护**
+**为 DeepSeek Harness（DSH）WebUI 与桌面端提供账号密码登录保护与一键安全反代网关**
 
-零外部依赖 · 不改核心源码 · 与 DSH 原生令牌及扫码配对并存
+零外部依赖 · 不改核心源码 · 适配网页与桌面端 · 原生令牌可开关
 
-[English](README.en.md) · 中文
+[English](README.en.md) · 中文 · [更新日志](CHANGELOG.md)
 
 </div>
 
@@ -14,18 +14,24 @@
 > `0.4.0+` 仅支持 **DSH `>= 0.3.0-rc.1`**。  
 > DSH `<= 0.2.x` 请安装旧版：`npx @deepseek-ai/dsh plugin --profile web add dsh-webui-auth@0.3.7`
 
-## 功能与界面演示
+## 核心功能
+
+- **账号密码登录**：支持 WebUI 与桌面端，`scrypt` 密码加密 + 防爆破限流 + 持久化会话；主动登出或会话过期后强制重新验密，并立即断开 WebSocket。
+- **一键安全反代网关**：无需重启 DSH 加 `--trusted-host`，在设置页一键开关对外反代端口；内置来源 IP / 域名白名单、共享密钥头与 HTTPS 校验，支持 Nginx / Caddy / FRP / Cloudflare 一键复制配置。
+- **原生令牌自由控制**：默认与 DSH 原生 `?token=` 及扫码配对并存，可在设置中随时关闭原生令牌登录。
+- **安全审计与本机防护**：自动适配深浅色主题，内置假名化登录与拦截记录；开启端口和修改白名单仅限本机操作，任意已登录会话均可一键急停。
+
+## 界面预览
 
 <table>
   <tr>
     <td width="42%" valign="middle">
-      <h3>登录页 &amp; 安全防护</h3>
+      <h3>登录页 &amp; 桌面端验证</h3>
       <ul>
-        <li>未认证浏览器访问 WebUI 自动跳转登录页，登录后回到原页面</li>
-        <li>自动跟随 DSH 的浅色 / 深色外观设置</li>
-        <li>首次初始化需输入启动日志或 <code>setup-token</code> 文件中的一次性令牌，防止暴露窗口被抢注</li>
-        <li><code>scrypt</code> 密码哈希 + 单 IP 限流（1 分钟 5 次失败返回 <code>429</code>）</li>
-        <li>与 DSH 原生 <code>?token=</code> 链接和扫码配对并存</li>
+        <li>未认证访问自动跳转登录页，登录后回到原页面</li>
+        <li>首次初始化需验证启动日志 / <code>setup-token</code> 一次性令牌</li>
+        <li>桌面端登出或会话过期自动锁定并要求重新验密</li>
+        <li>自动跟随 DSH 深色 / 浅色外观</li>
       </ul>
     </td>
     <td width="58%" align="center" valign="middle">
@@ -34,14 +40,11 @@
   </tr>
   <tr>
     <td width="42%" valign="middle">
-      <h3>设置页、会话管理 &amp; 安全反代网关</h3>
+      <h3>设置页：账号 · 反代网关 · 安全记录</h3>
       <ul>
-        <li>在「设置 → 身份认证」直接修改账号密码、开关「启用 DSH 原生令牌登录」（默认开启）或禁用密码认证</li>
-        <li>可选会话有效期：关闭浏览器失效 / 1 小时 / 12 小时 / 1 天 / 3 天，修改立即生效</li>
-        <li>会话持久化到磁盘，重启 DSH 不掉线</li>
-        <li>退出登录或密码会话过期后（含桌面端）强制重新验证账号密码，不再被原生令牌静默放行；同时立即清除登录态并断开 WebSocket</li>
-        <li>内置<b>一键启停反代接入网关</b>：TCP 来源 IP 白名单静默拦截 + Host/Origin 域名白名单 + 256-bit 共享密钥头 + HTTPS 校验，支持 Nginx / Caddy / FRP / Cloudflare Tunnel 一键复制配置</li>
-        <li>内置最近登录与反代安全审计记录，客户端 IP 自动 HMAC 假名化不落明文</li>
+        <li>修改账号密码、会话有效期（关闭浏览器失效 / 1h / 12h / 1d / 3d）及原生令牌开关</li>
+        <li>一键启停反代端口，配置域名/IP 白名单与共享密钥，复制反代模板</li>
+        <li>查看最近登录与反代拦截审计记录（IP 经 HMAC 假名化）</li>
       </ul>
     </td>
     <td width="58%" align="center" valign="middle">
@@ -65,49 +68,35 @@ npx @deepseek-ai/dsh plugin --profile web add github:Yuuz12/dsh-webui-auth
 npx @deepseek-ai/dsh plugin --profile web remove dsh-webui-auth
 ```
 
-安装或卸载后**重启 DSH** 即生效，启动日志会额外输出登录入口 `dsh-webui-auth: http://.../dsh-webui-auth/login`。
+安装或卸载后**重启 DSH** 生效，启动日志会输出登录入口 `dsh-webui-auth: http://.../dsh-webui-auth/login`。
 
 ## 快速上手
 
-1. **首次创建账号**：打开 WebUI 进入初始化页面，输入本次启动的初始化令牌（见 DSH 日志或数据目录的 `setup-token` 文件），设置用户名和密码（≥ 8 位，含大小写字母、数字和特殊符号）。通过 `?token=` 进入的用户也可直接在「设置 → 身份认证」创建。
-2. **退出 / 禁用**：在「设置 → 身份认证」操作。退出登录会回到登录页；禁用认证后退回 DSH 原生令牌登录。
-3. **忘记密码**：删除数据目录中的 `dsh-webui-auth.json`，重启 DSH（或等待约 1 分钟自动生效）即可重新初始化。
-4. **查看完整审计日志**：在插件目录运行 `node index.js audit --limit 50`。
-
-## 反代接入网关（一键安全对外端口）
-
-在「设置 → 身份认证」下方提供内置 **反代接入网关**，无需重启 DSH 添加 `--trusted-host` 即可安全对接 Nginx / Caddy / FRP / Cloudflare Tunnel 等反向代理：
-
-- **默认零信任四层防护**：
-  1. **TCP 来源 IP / CIDR 白名单（Fail-Closed）**：仅放行本机（`127.0.0.1`/`::1`）与显式配置的反代来源 IP/CIDR（拒绝 `0.0.0.0/0` 等通配网段），非白名单在 TCP 连接建立瞬间静默断连；未填写外部反代 IP 时自动仅监听 `127.0.0.1`。
-  2. **Host / Origin / Sec-Fetch-Site 严格域名白名单**：仅放行精确配置的反代域名（不支持 `*` 通配符），阻断 DNS Rebinding、CSRF、跨站 WebSocket 劫持与直连 IP 绕过。
-  3. **256-bit 反代共享密钥头（`X-DSH-Proxy-Secret`，默认开启）**：常量时间比对并在转发前剥离，防止同网段/同宿主机绕过反代直连；界面提供密钥轮换与 Nginx / Caddy / FRP / Cloudflare 配置一键复制。
-  4. **HTTPS 来源校验（默认开启）**：校验 `X-Forwarded-Proto: https` 并自动为 `Set-Cookie` 补齐 `; Secure`，同时按最右不可信 IP 清洗 `X-Forwarded-For` 防限流绕过。
-- **最小权限与急停边界**：
-  - 必须先启用账号密码认证才可开启端口；禁用密码认证时自动关闭。
-  - DSH 重启后默认关闭（可在设置中按需勾选「重启后自动恢复开启」）。
-  - 开启端口、修改白名单与查看/轮换密钥**仅限本机（`127.0.0.1`）操作**；关闭端口允许任意已登录会话**一键急停**并立即销毁全部活跃 HTTP / WebSocket 连接。
+1. **创建账号**：首次打开 WebUI 输入初始化令牌（见启动日志或数据目录 `setup-token`）设置账号密码，或在「设置 → 身份认证」直接创建。
+2. **开启反代端口**：启用密码认证后，切到「设置 → 身份认证 → 反代网关」，填入允许访问的域名（跨机反代同时填反代服务器 IP），点击「开启端口」并复制对应反代模板即可。
+3. **忘记密码**：删除数据目录中的 `dsh-webui-auth.json`，重启 DSH（或等待约 1 分钟）即可重置。
+4. **查看完整审计**：在插件目录运行 `node index.js audit --limit 50`。
 
 ## 常见问题
 
 <details>
 <summary><b>数据文件保存在哪里？</b></summary>
 
-- **npm / GitHub 安装**：存放在 `node_modules` 上级的 `.dsh-webui-auth/`（通常是 `~/.dsh/profiles/web/.dsh-webui-auth/`），升级插件不丢账号与会话。
-- **本地源码 `link:` 安装**：存放在插件源码目录内。
+- **npm / GitHub 安装**：位于 `node_modules` 上级的 `.dsh-webui-auth/`（通常为 `~/.dsh/profiles/web/.dsh-webui-auth/`），升级不丢配置与会话。
+- **本地 `link:` 安装**：位于插件源码目录内。
 
 </details>
 
 <details>
-<summary><b>反向代理 / 局域网访问返回 <code>403 forbidden</code>？</b></summary>
+<summary><b>反向代理访问返回 <code>403 forbidden</code>？</b></summary>
 
-这是 DSH 0.3.0+ 内核自带的来源保护。推荐直接在「设置 → 身份认证 → 反代接入网关」中填写允许的反代域名并一键开启安全反代端口（无需重启 DSH），或在启动 DSH 时手动加上 `--trusted-host <域名或IP:端口>`。
+直接使用「设置 → 身份认证 → 反代网关」填写反代域名并开启端口即可（无需重启 DSH），或在启动 DSH 时手动加上 `--trusted-host <域名或IP:端口>`。
 
 </details>
 
 <details>
 <summary><b>设为「关闭浏览器失效」后，Chrome / Edge 重开仍未退出？</b></summary>
 
-若浏览器开启了「启动时继续浏览上次打开的网页」或「关闭后继续运行后台应用」，Chrome / Edge 会主动保留会话 Cookie。关掉这两项或使用无痕窗口即可验证真实效果（静置 30 分钟后服务端也会强制过期）。
+若浏览器开启了「启动时继续浏览上次打开的网页」或「关闭后继续运行后台应用」，会主动保留会话 Cookie。关掉这两项或用无痕窗口即可验证（静置 30 分钟服务端也会强制过期）。
 
 </details>
