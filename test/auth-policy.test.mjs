@@ -406,6 +406,19 @@ test('Desktop session-verify, logout reauth cookie, and allowNativeToken toggle 
     assert.match(wsWritten, /401 Unauthorized/)
     assert.equal(wsDestroyed, true)
 
+    // 7) Direct local Electron main process WebSocket upgrade (Node/undici sends sec-fetch-mode: websocket) passes when allowNativeToken=false
+    let wsMainNext = false
+    let wsMainDestroyed = false
+    await wsGate(
+      { headers: { 'user-agent': 'node', 'sec-fetch-mode': 'websocket' }, socket: { remoteAddress: '127.0.0.1' } },
+      { writable: true, destroyed: false, end() {}, destroy() { wsMainDestroyed = true } },
+      Buffer.alloc(0),
+      nativePeer,
+      async () => { wsMainNext = true },
+    )
+    assert.equal(wsMainNext, true)
+    assert.equal(wsMainDestroyed, false)
+
     assert.equal(clearAllCoreAuthCookies({ headers: { host: '127.0.0.1:3080', cookie: 'dsh-auth-x=1; dsh-auth-y=2' } }, false).length, 2)
   } finally {
     for (const d of disposers) await d()

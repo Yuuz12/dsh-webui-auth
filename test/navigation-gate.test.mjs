@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { createNavigationGate, sanitizeNextPath, isNavigationRequest } from '../index.js'
 
 function makeRes() {
@@ -151,14 +152,56 @@ test('disabling allowNativeToken blocks browser ?token=, native Token peers, and
   assert.equal(nextCalled, false)
   assert.equal(resApi.status, 401)
 
-  // 3) Direct local Electron main boot fetch('/?token=...') passes through so Desktop does not crash on boot
+  // 3) Direct local Electron main boot fetch('/?token=...') with Node/undici default sec-fetch-mode: cors passes through
   const resBoot = makeRes()
   await gate(
-    { method: 'GET', url: '/?token=launch', headers: { accept: '*/*', 'user-agent': 'node' }, socket: { remoteAddress: '127.0.0.1' } },
+    { method: 'GET', url: '/?token=launch', headers: { accept: '*/*', 'user-agent': 'node', 'sec-fetch-mode': 'cors' }, socket: { remoteAddress: '127.0.0.1' } },
     resBoot,
     async () => { nextCalled = true },
   )
   assert.equal(nextCalled, true)
+
+  // 3b) Direct local Electron main process /api/* (e.g. openInitialWindow -> desktop welcome invoke) with Node/undici sec-fetch-mode: cors passes through to core admission
+  nextCalled = false
+  const resMainApi = makeRes()
+  await gate(
+    { method: 'POST', url: '/api/welcome', headers: { accept: '*/*', 'user-agent': 'node', 'sec-fetch-mode': 'cors', origin: 'http://127.0.0.1:3080' }, socket: { remoteAddress: '127.0.0.1' } },
+    resMainApi,
+    async () => { nextCalled = true },
+  )
+  assert.equal(nextCalled, true)
+
+  // 3c) Non-local (remote / reverse proxy) node /api/* is still rejected with 401 even with active core peer
+  nextCalled = false
+  const resRemoteNode = makeRes()
+  await gate(
+    { method: 'POST', url: '/api/welcome', headers: { accept: '*/*', 'user-agent': 'node', 'sec-fetch-mode': 'cors' }, socket: { remoteAddress: '203.0.113.10' } },
+    resRemoteNode,
+    async () => { nextCalled = true },
+  )
+  assert.equal(nextCalled, false)
+  assert.equal(resRemoteNode.status, 401)
+
+  // 3d) Request carrying browser Sec-Fetch-Site / Sec-Fetch-Dest metadata is still rejected with 401
+  nextCalled = false
+  const resSpoofedFetch = makeRes()
+  await gate(
+    { method: 'GET', url: '/api/ping', headers: { accept: '*/*', 'user-agent': 'node', 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'same-origin' }, socket: { remoteAddress: '127.0.0.1' } },
+    resSpoofedFetch,
+    async () => { nextCalled = true },
+  )
+  assert.equal(nextCalled, false)
+  assert.equal(resSpoofedFetch.status, 401)
+
+  nextCalled = false
+  const resSpoofedDest = makeRes()
+  await gate(
+    { method: 'GET', url: '/api/ping', headers: { accept: '*/*', 'user-agent': 'node', 'sec-fetch-dest': 'empty' }, socket: { remoteAddress: '127.0.0.1' } },
+    resSpoofedDest,
+    async () => { nextCalled = true },
+  )
+  assert.equal(nextCalled, false)
+  assert.equal(resSpoofedDest.status, 401)
 
   // 4) Direct local Desktop shell /api/* passes transport (guarded by Desktop UI Lock + /session-verify)
   nextCalled = false
@@ -182,4 +225,40 @@ test('disabling allowNativeToken blocks browser ?token=, native Token peers, and
   nextCalled = false
   await fenceGate({ method: 'GET', url: '/', headers: { accept: 'text/html' } }, makeRes(), async () => { nextCalled = true })
   assert.equal(nextCalled, true)
+})
+
+test('real Node fetch() against loopback server passes navigationGate when allowNativeToken=false', async () => {
+  const gate = createNavigationGate({
+    isActive: () => true,
+    isDisabled: () => false,
+    isEnabled: () => true,
+    allowNativeToken: () => false,
+    hasValidPluginSession: () => false,
+    getReauthReason: () => null,
+    isDesktopShell: () => false,
+    isDirectLocal: (req) => req?.socket?.remoteAddress === '127.0.0.1' || req?.socket?.remoteAddress === '::1',
+    getConnection: () => ({ admit: () => ({ peer: { signal: { aborted: false } } }) }),
+  })
+  const srv = createServer(async (req, res) => {
+    await gate(req, res, async () => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, url: req.url, ua: req.headers['user-agent'] || null, mode: req.headers['sec-fetch-mode'] || null }))
+    })
+  })
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve))
+  const port = srv.address().port
+  try {
+    const r1 = await fetch(`http://127.0.0.1:${port}/?token=launch`, { redirect: 'manual' })
+    assert.equal(r1.status, 200)
+    const j1 = await r1.json()
+    assert.equal(j1.ok, true)
+
+    const r2 = await fetch(`http://127.0.0.1:${port}/api/welcome`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    assert.equal(r2.status, 200)
+    const j2 = await r2.json()
+    assert.equal(j2.ok, true)
+    assert.equal(j2.mode, 'cors')
+  } finally {
+    await new Promise((resolve) => srv.close(resolve))
+  }
 })

@@ -2,6 +2,14 @@
 
 All notable changes to `dsh-webui-auth` are documented in this file.
 
+## [0.4.2] - 2026-12-21
+
+### Fixed
+- **修复关闭「启用 DSH 原生令牌登录」后 DSH Desktop 重启崩溃（`desktop welcome: Web request failed`）**：
+  - Node 22+/24 内置 undici `fetch()` 与 `WebSocket` 会默认附带 `sec-fetch-mode: cors|websocket` 请求头；原先仅放行 `?token=` 且拒绝所有 `sec-fetch-mode` 的判断误拦了 Electron 主进程在 `openInitialWindow` 阶段发出的本地 `/api/*` 请求（返回 `401` 导致桌面端启动失败）。
+  - 在 `index.js` 中扩展 `isElectronMainProcessRequest`，对本机回环直连（非反代网关）、不含浏览器专属 `Sec-Fetch-Dest` / `Sec-Fetch-Site` 头且 UA 为空或 `node`/`undici` 的 Electron 主进程 HTTP 请求与已认证 WebSocket 升级予以放行（继续交由 DSH 内核 `auth` 与 `403` 来源栅栏校验），同时保持对浏览器、远端及反代端原生令牌请求的严格拦截。
+  - 新增真实本地 `http.createServer` + 原生 Node `fetch()` 往返单测与 `sec-fetch-mode: websocket` 升级单测（33 项测试全绿）。
+
 ## [0.4.1] - 2026-12-20
 
 ### Added

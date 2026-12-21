@@ -1,5 +1,5 @@
 /**
- * dsh-webui-auth (0.4.1) — persistent WebUI password authentication plugin
+ * dsh-webui-auth (0.4.2) — persistent WebUI password authentication plugin
  * for DeepSeek Harness (DSH >= 0.3.0-rc.1).
  *
  * Uses only public DSH 0.3.0+ extension points (zero core file patching, zero
@@ -672,12 +672,24 @@ function stripTokenFromPath(raw) {
   }
 }
 
-function isElectronMainBootTokenFetch(req, url, isDirectLocal) {
-  if (!hasTokenQuery(url)) return false
+/**
+ * 识别 Electron 主进程本机直连请求（Node/undici fetch、http.request 或 WebSocket）：
+ * - 必须为本机回环直连（排除反代网关与远端来源）；
+ * - 不得携带浏览器专属的 Sec-Fetch-Dest / Sec-Fetch-Site 头（注意 Node 22+/24 内置
+ *   undici fetch/WebSocket 会默认附带 `sec-fetch-mode: cors|websocket`，但不会发送
+ *   `sec-fetch-dest` 或 `sec-fetch-site`）；
+ * - User-Agent 为空或为 node / undici（排除所有浏览器 UA）。
+ */
+function isElectronMainProcessRequest(req, isDirectLocal) {
   if (!isDirectLocal(req)) return false
-  if (readHeader(req?.headers, 'sec-fetch-mode') || readHeader(req?.headers, 'sec-fetch-dest')) return false
+  if (
+    readHeader(req?.headers, 'sec-fetch-dest')
+    || readHeader(req?.headers, 'sec-fetch-site')
+  ) {
+    return false
+  }
   const ua = readHeader(req?.headers, 'user-agent')
-  if (!ua) return true
+  if (!ua || !ua.trim()) return true
   return /^(?:node|undici)\b/i.test(ua.trim())
 }
 
@@ -738,7 +750,7 @@ function createNavigationGate({
         await next()
         return
       }
-      if (reauthReason === null && isElectronMainBootTokenFetch(req, url, isDirectLocal)) {
+      if (reauthReason === null && isElectronMainProcessRequest(req, isDirectLocal)) {
         await next()
         return
       }
@@ -1429,7 +1441,8 @@ export async function apply(ctx, pluginConfig) {
         }
         if (enabledFlag && peer && !peerManager.owns(peer)) {
           const reason = getReauthReason(req)
-          if ((!allowNativeTokenFlag || reason !== null) && !isDesktopShellRequest(req)) {
+          const allowElectronMain = reason === null && isElectronMainProcessRequest(req, isDirectLocalRequest)
+          if ((!allowNativeTokenFlag || reason !== null) && !isDesktopShellRequest(req) && !allowElectronMain) {
             try {
               if (socket && socket.writable && !socket.destroyed) {
                 socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
